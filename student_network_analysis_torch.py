@@ -6,7 +6,7 @@ Optimized for RTX 3050 | Handles 6000+ Resources in <1s
 import pandas as pd
 import numpy as np
 import matplotlib
-matplotlib.use('Agg') 
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 import matplotlib.patches as mpatches
@@ -91,7 +91,7 @@ print(f"  ✓ Sample Resources: {resources_display[:5]}")
 
 # Prepare binary matrix
 binary_np = (df_access > 0).values.astype(np.uint8)
-
+z
 # ─────────────────────────────────────────────
 # STEP 1 — COMPUTE NETWORKS (GPU)
 # ─────────────────────────────────────────────
@@ -139,12 +139,12 @@ res_metrics = pd.DataFrame({
 print("\n" + "="*60 + "\nPREPARING VISUALIZATIONS\n" + "="*60)
 
 # Sample for Student Viz
-SAMPLE_SIZE = 80
+SAMPLE_SIZE = 4633
 sample_idx = np.random.choice(N, SAMPLE_SIZE, replace=False)
 G_student_sample = nx.from_numpy_array(student_adj[np.ix_(sample_idx, sample_idx)])
 
 # Sample for Resource Viz (Drawing 6000 nodes will hang, so we take the top 50 most connected)
-TOP_RES_COUNT = 50
+TOP_RES_COUNT = 6268
 top_res_indices = np.argsort(r_deg)[-TOP_RES_COUNT:]
 top_res_names = [resources_display[i] for i in top_res_indices]
 G_res_sample = nx.from_numpy_array(resource_adj[np.ix_(top_res_indices, top_res_indices)])
@@ -186,7 +186,7 @@ ax2.set_title("② Top Resource Network Centrality")
 
 # 3. Student Degree Distribution
 ax3 = fig.add_subplot(gs[1, 1])
-ax3.hist(s_deg, bins=30, color=COLORS['MS_Teams'], alpha=0.7)
+ax3.hist(s_deg, bins=10, color=COLORS['MS_Teams'], alpha=0.7)
 ax3.set_title("③ Student Connectivity (Degree Dist)")
 
 # 4. Access vs Score
@@ -199,7 +199,7 @@ ax4.set_title("④ Total Access vs Exam Score")
 ax5 = fig.add_subplot(gs[2, :2])
 pos_s = nx.spring_layout(G_student_sample, k=0.5, seed=42)
 nx.draw_networkx_edges(G_student_sample, pos_s, ax=ax5, alpha=0.1, edge_color=COLORS['muted'])
-sc = nx.draw_networkx_nodes(G_student_sample, pos_s, ax=ax5, node_size=100, 
+sc = nx.draw_networkx_nodes(G_student_sample, pos_s, ax=ax5, node_size=SAMPLE_SIZE, 
                             node_color=community_labels, cmap='viridis', alpha=0.9)
 ax5.set_title(f"⑤ Student Community Network (Sample n={SAMPLE_SIZE})")
 ax5.axis('off')
@@ -208,7 +208,7 @@ ax5.axis('off')
 ax6 = fig.add_subplot(gs[2, 2])
 pos_r = nx.circular_layout(G_res_sample)
 nx.draw_networkx_edges(G_res_sample, pos_r, ax=ax6, alpha=0.2, edge_color=COLORS['accent'])
-nx.draw_networkx_nodes(G_res_sample, pos_r, ax=ax6, node_size=300, node_color=COLORS['gold'])
+nx.draw_networkx_nodes(G_res_sample, pos_r, ax=ax6, node_size=SAMPLE_SIZE, node_color=COLORS['gold'])
 nx.draw_networkx_labels(G_res_sample, pos_r, ax=ax6, font_size=7, font_color='white')
 ax6.set_title("⑥ Resource-Resource Clusters (Top 50)")
 ax6.axis('off')
@@ -228,3 +228,129 @@ print("✅ DONE! Files generated:")
 print("   • fig1_main_dashboard_gpu.png")
 print(f"   • Processed {M} resources in seconds using GPU Matrix Math.")
 print("="*60)
+
+
+# ─────────────────────────────────────────────
+# AFTER your existing GPU adjacency computation
+# (student_adj already computed)
+# ─────────────────────────────────────────────
+
+import networkx as nx
+import matplotlib.pyplot as plt
+import community as community_louvain
+
+# ─────────────────────────────────────────────
+# STEP 1 — BUILD GRAPH (FULL DATA)
+# ─────────────────────────────────────────────
+
+EDGE_THRESHOLD = 2  # keep strong connections only
+
+student_adj_thresh = student_adj.copy()
+student_adj_thresh[student_adj_thresh < EDGE_THRESHOLD] = 0
+
+G_full = nx.from_numpy_array(student_adj_thresh)
+
+print(f"Graph created with {G_full.number_of_nodes()} nodes")
+
+# ─────────────────────────────────────────────
+# STEP 2 — COMMUNITY DETECTION (LOUVAIN)
+# ─────────────────────────────────────────────
+
+# Tune resolution if needed
+partition = community_louvain.best_partition(G_full, weight='weight', resolution=1.0)
+
+num_communities = max(partition.values()) + 1
+print(f"Communities detected: {num_communities}")
+
+# OPTIONAL: Tune resolution
+for res in [0.5, 0.8, 1.0, 1.2, 1.5]:
+    p = community_louvain.best_partition(G_full, resolution=res)
+    print(f"resolution={res} → {max(p.values())+1} communities")
+
+# ─────────────────────────────────────────────
+# STEP 3 — FIND HUB NODE PER COMMUNITY
+# ─────────────────────────────────────────────
+
+community_nodes = {}
+for node, comm in partition.items():
+    community_nodes.setdefault(comm, []).append(node)
+
+hubs = {}
+for comm, nodes in community_nodes.items():
+    sub = G_full.subgraph(nodes)
+    hub = max(sub.degree(weight='weight'), key=lambda x: x[1])[0]
+    hubs[comm] = hub
+
+print("Hub nodes:", hubs)
+
+# ─────────────────────────────────────────────
+# STEP 4 — VISUALIZATION (FIG 4 STYLE)
+# ─────────────────────────────────────────────
+
+fig, ax = plt.subplots(figsize=(20, 16))
+ax.set_facecolor('white')
+
+# Layout
+pos = nx.spring_layout(G_full, k=0.15, iterations=50, seed=42, weight='weight')
+
+# Edges
+nx.draw_networkx_edges(
+    G_full, pos, ax=ax,
+    alpha=0.08,
+    edge_color='black',
+    width=0.4
+)
+
+# Student nodes
+student_nodes = [n for n in G_full.nodes() if n not in hubs.values()]
+nx.draw_networkx_nodes(
+    G_full, pos, ax=ax,
+    nodelist=student_nodes,
+    node_color='red',
+    node_size=60,
+    alpha=0.85
+)
+
+# Hub nodes (topics)
+hub_node_list = list(hubs.values())
+nx.draw_networkx_nodes(
+    G_full, pos, ax=ax,
+    nodelist=hub_node_list,
+    node_color='royalblue',
+    node_size=600,
+    node_shape='s',
+    alpha=1.0
+)
+
+# Labels (students)
+student_labels = {n: str(students[n]) for n in student_nodes}
+nx.draw_networkx_labels(
+    G_full, pos,
+    labels=student_labels,
+    font_size=5,
+    font_color='black'
+)
+
+# Labels (topics)
+hub_labels = {v: f"Topic {i+1}" for i, v in enumerate(hubs.values())}
+nx.draw_networkx_labels(
+    G_full, pos,
+    labels=hub_labels,
+    font_size=9,
+    font_color='white',
+    font_weight='bold'
+)
+
+ax.set_title(
+    "Fig. 4 — Interaction graph of learners based on digital resource access pattern",
+    fontsize=14,
+    fontweight='bold'
+)
+
+ax.axis('off')
+plt.tight_layout()
+
+plt.savefig("fig4_student_interaction_graph.png", dpi=200, bbox_inches='tight')
+plt.close()
+
+print("Saved: fig4_student_interaction_graph.png")
